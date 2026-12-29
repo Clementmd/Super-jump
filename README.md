@@ -14,10 +14,12 @@ super_jump/
   entities.py            Joueur, ennemis, pièces et bonus
   levels.py              Définition des niveaux
   audio.py               Effets et musique générés
+  scoreboard.py          Historique persistant des parties
   config.py              Dimensions et couleurs
 requirements.txt         Dépendances
 tests/
   test_game.py           Tests de collisions et de menu
+  test_scoreboard.py     Tests de sauvegarde du tableau des scores
 ```
 
 ## Commandes
@@ -29,6 +31,7 @@ tests/
 - `Échap` dans le menu : quitter
 
 Dans le menu, le bouton **TOUCHES** ou la touche `H` affiche l'aide.
+Le bouton **SCORES** ou la touche `S` ouvre l'historique des parties terminées ; les flèches permettent de le parcourir.
 
 ## Niveaux et bonus
 
@@ -47,6 +50,10 @@ Chaque niveau contient des pièces, des ennemis et un drapeau d’arrivée.
 Bonus disponibles : cœur pour gagner une vie, éclair pour accélérer, étoile pour devenir invincible temporairement.
 
 Le chronomètre mesure le temps total de jeu. Terminer en moins de 25 secondes rapporte 1 000 points bonus, en moins de 50 secondes 500 points, et en moins de 1 min 30 s 250 points.
+
+La musique de jeu accompagne le menu et tous les niveaux. Une mélodie distincte joue lors d'une victoire ou d'un game over.
+Les effets sonores originaux signalent aussi les ennemis éliminés et les dégâts reçus.
+Le tableau conserve pour chaque partie son score, son temps, son résultat et son niveau d'arrivée ou de défaite dans le dossier de données utilisateur.
 
 ## Lancement
 

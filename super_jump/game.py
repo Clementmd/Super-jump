@@ -1,9 +1,17 @@
 import math
 import random
+import warnings
 
 import pygame
 
-from .audio import make_chiptune, make_coin_sound
+from .audio import (
+    make_coin_sound,
+    make_damage_sound,
+    make_defeat_music,
+    make_enemy_defeat_sound,
+    make_game_music,
+    make_victory_music,
+)
 from .branding import create_window_icon
 from .config import FPS, GOLD, GRASS, GROUND, HEIGHT, LAVA_TOP, WHITE, WIDTH
 from .entities import (
@@ -17,6 +25,19 @@ from .entities import (
     create_enemy,
 )
 from .levels import LEVELS
+from .scoreboard import (
+    GameResult,
+    ScoreEntry,
+    load_scores,
+    make_score_entry,
+    save_score,
+)
+
+
+PLAY_BUTTON = (125, 322, 190, 62)
+HELP_BUTTON = (385, 322, 190, 62)
+SCORES_BUTTON = (645, 322, 190, 62)
+SCOREBOARD_VISIBLE_ROWS = 7
 
 
 def stomped_from_above(
@@ -45,6 +66,7 @@ def time_bonus_for(seconds: float) -> int:
 
 class Game:
     def __init__(self) -> None:
+        pygame.mixer.pre_init(frequency=44100, size=-16, channels=2, buffer=512)
         pygame.init()
         pygame.display.set_caption("SUPER JUMP - Echo Valley")
         self.screen = pygame.display.set_mode((WIDTH, HEIGHT))
@@ -53,6 +75,14 @@ class Game:
         self.font = pygame.font.SysFont("arial", 24, bold=True)
         self.big_font = pygame.font.SysFont("arial", 58, bold=True)
         self.state = "title"
+        self.scoreboard: list[ScoreEntry] = []
+        self.scoreboard_error: str | None = None
+        self.scoreboard_offset = 0
+        try:
+            self.scoreboard = load_scores()
+        except (OSError, ValueError) as error:
+            self.scoreboard_error = str(error)
+            warnings.warn(f"Scoreboard could not be loaded: {error}", RuntimeWarning)
         self.level_index = 0
         self.score = 0
         self.lives = 3
@@ -76,13 +106,24 @@ class Game:
         self.finish_rect = pygame.Rect(910, 400, 44, 92)
         self.load_level()
 
+        self.music = None
+        self.victory_music = None
+        self.defeat_music = None
+        self.coin_sound = None
+        self.enemy_sound = None
+        self.damage_sound = None
         try:
-            pygame.mixer.init()
-            self.music = make_chiptune()
+            pygame.mixer.init(frequency=44100, size=-16, channels=2, buffer=512)
+            pygame.mixer.set_reserved(1)
+            self.music = make_game_music()
+            self.victory_music = make_victory_music()
+            self.defeat_music = make_defeat_music()
             self.coin_sound = make_coin_sound()
-        except pygame.error:
-            self.music = None
-            self.coin_sound = None
+            self.enemy_sound = make_enemy_defeat_sound()
+            self.damage_sound = make_damage_sound()
+            self.play_music(self.music)
+        except pygame.error as error:
+            warnings.warn(f"Game audio could not be initialized: {error}", RuntimeWarning)
 
     def load_level(self) -> None:
         level = LEVELS[self.level_index]
@@ -92,7 +133,10 @@ class Game:
         self.enemies = [create_enemy(spec) for spec in level.enemies]
         self.mines = [Mine(x, platform_top) for x, platform_top in level.mines]
         self.bonuses = [Bonus(kind, x, y) for kind, x, y in level.bonuses]
-        self.finish_rect = pygame.Rect(level.finish_x, 400, 44, 92)
+        if self.level_index == len(LEVELS) - 1:
+            self.finish_rect = pygame.Rect(level.finish_x, 190, 44, 135)
+        else:
+            self.finish_rect = pygame.Rect(level.finish_x, 400, 44, 92)
         self.level_time = 0.0
         self.speed_timer = 0.0
         self.invincible_timer = 0.0
@@ -107,14 +151,23 @@ class Game:
         self.time_bonus = 0
         self.load_level()
         self.state = "playing"
-        if self.music:
-            self.music.play(-1)
+        self.play_music(self.music)
+
+    @staticmethod
+    def play_music(
+        track: pygame.mixer.Sound | None,
+        loops: int = -1,
+    ) -> None:
+        if track is None or not pygame.mixer.get_init():
+            return
+        music_channel = pygame.mixer.Channel(0)
+        music_channel.stop()
+        music_channel.play(track, loops=loops)
 
     def return_to_menu(self) -> None:
         self.state = "title"
         self.level_time = 0.0
-        if self.music:
-            self.music.stop()
+        self.play_music(self.music)
 
     @staticmethod
     def format_time(seconds: float) -> str:
@@ -126,10 +179,25 @@ class Game:
             self.time_bonus = time_bonus_for(self.total_time)
             self.score += self.time_bonus
             self.state = "won"
+            self.record_completed_game("win")
+            self.play_music(self.victory_music, loops=0)
         else:
             self.state = "level_complete"
-        if pygame.mixer.get_init():
-            pygame.mixer.stop()
+
+    def record_completed_game(self, result: GameResult) -> None:
+        entry = make_score_entry(
+            self.score,
+            self.total_time,
+            result,
+            self.level_index + 1,
+        )
+        try:
+            self.scoreboard = save_score(entry)
+            self.scoreboard_error = None
+        except (OSError, ValueError) as error:
+            self.scoreboard.insert(0, entry)
+            self.scoreboard_error = str(error)
+            warnings.warn(f"Scoreboard could not be saved: {error}", RuntimeWarning)
 
     def resolve_enemy_collision(
         self,
@@ -150,6 +218,8 @@ class Game:
         )
         if stomped or self.invincible_timer > 0:
             enemy.alive = False
+            if self.enemy_sound:
+                self.enemy_sound.play()
             if stomped:
                 self.player.vy = -380
             self.score += 250
@@ -170,9 +240,11 @@ class Game:
             or self.player.rect.bottom < LAVA_TOP
         ):
             return False
+        if self.damage_sound:
+            self.damage_sound.play()
         self.state = "gameover"
-        if pygame.mixer.get_init():
-            pygame.mixer.stop()
+        self.record_completed_game("loss")
+        self.play_music(self.defeat_music, loops=0)
         return True
 
     def spawn_burst(self, x: int, y: int, color: tuple[int, int, int] = GOLD) -> None:
@@ -189,12 +261,14 @@ class Game:
             })
 
     def lose_life(self) -> None:
+        if self.damage_sound:
+            self.damage_sound.play()
         self.lives -= 1
         self.score = max(0, self.score - 100)
         if self.lives <= 0:
             self.state = "gameover"
-            if pygame.mixer.get_init():
-                pygame.mixer.stop()
+            self.record_completed_game("loss")
+            self.play_music(self.defeat_music, loops=0)
         else:
             self.player.respawn(LEVELS[self.level_index].spawn)
             self.damage_timer = 1.25
@@ -210,8 +284,13 @@ class Game:
                 self.reset_game()
             elif keys[pygame.K_h]:
                 self.state = "help"
+            elif keys[pygame.K_s]:
+                self.scoreboard_offset = 0
+                self.state = "scores"
             return
         if self.state == "help":
+            return
+        if self.state == "scores":
             return
         if self.state in ("level_complete", "won", "gameover"):
             if keys[pygame.K_RETURN]:
@@ -330,10 +409,18 @@ class Game:
             mine.draw(self.screen, self.total_time)
 
         finish_x = LEVELS[self.level_index].finish_x
-        pygame.draw.rect(self.screen, (70, 55, 45), (finish_x + 8, 310, 8, 182))
+        is_final_level = self.level_index == len(LEVELS) - 1
+        pole_top, pole_bottom = (180, 325) if is_final_level else (310, 492)
+        flag_top = 190 if is_final_level else 318
+        pygame.draw.rect(
+            self.screen, (70, 55, 45),
+            (finish_x + 8, pole_top, 8, pole_bottom - pole_top),
+        )
         pygame.draw.polygon(self.screen, GOLD,
-                            [(finish_x + 16, 318), (finish_x + 16, 355),
-                             (finish_x - 15, 355), (finish_x, 336)])
+                            [(finish_x + 16, flag_top),
+                             (finish_x + 16, flag_top + 37),
+                             (finish_x - 15, flag_top + 37),
+                             (finish_x, flag_top + 18)])
 
         for particle in self.particles:
             color = particle.get("color", GOLD)
@@ -437,11 +524,13 @@ class Game:
         self.screen.blit(subtitle, subtitle.get_rect(center=(WIDTH // 2, 284)))
 
         # Arcade-style buttons with hard shadows.
-        self.draw_title_button((280, 322, 190, 62), (34, 197, 94),
+        self.draw_title_button(PLAY_BUTTON, (34, 197, 94),
                                "▶  JOUER")
-        self.draw_title_button((490, 322, 190, 62), (250, 204, 21),
+        self.draw_title_button(HELP_BUTTON, (250, 204, 21),
                                "?  TOUCHES")
-        hint = self.font.render("ENTREE : jouer     H : commandes",
+        self.draw_title_button(SCORES_BUTTON, (96, 165, 250),
+                               "★  SCORES")
+        hint = self.font.render("ENTREE : jouer     H : touches     S : scores",
                                 True, WHITE)
         self.screen.blit(hint, hint.get_rect(center=(WIDTH // 2, 404)))
 
@@ -454,6 +543,71 @@ class Game:
         for x in range(14, WIDTH, 54):
             pygame.draw.circle(self.screen, (146, 64, 14), (x, 503), 4)
             pygame.draw.circle(self.screen, (120, 53, 15), (x + 25, 526), 4)
+
+    def draw_scoreboard(self) -> None:
+        self.draw_title()
+        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        overlay.fill((8, 15, 35, 205))
+        self.screen.blit(overlay, (0, 0))
+
+        panel = pygame.Rect(38, 55, 884, 430)
+        pygame.draw.rect(self.screen, (0, 0, 0),
+                         (panel.x, panel.y + 8, panel.width, panel.height),
+                         border_radius=22)
+        pygame.draw.rect(self.screen, (240, 249, 255), panel, border_radius=22)
+        pygame.draw.rect(self.screen, (15, 20, 30), panel, 4, border_radius=22)
+        heading = self.big_font.render("TABLEAU DES SCORES", True, (29, 78, 216))
+        self.screen.blit(heading, heading.get_rect(center=(WIDTH // 2, 100)))
+
+        headers = (
+            ("POINTS", 145),
+            ("TEMPS", 325),
+            ("RESULTAT", 485),
+            ("NIVEAU", 650),
+            ("DATE", 810),
+        )
+        for label, x in headers:
+            rendered = self.font.render(label, True, (75, 85, 100))
+            self.screen.blit(rendered, rendered.get_rect(center=(x, 151)))
+
+        visible_scores = self.scoreboard[
+            self.scoreboard_offset:
+            self.scoreboard_offset + SCOREBOARD_VISIBLE_ROWS
+        ]
+        if not self.scoreboard:
+            empty = self.font.render(
+                "Aucune partie terminée pour l’instant.", True, (55, 65, 80)
+            )
+            self.screen.blit(empty, empty.get_rect(center=(WIDTH // 2, 285)))
+        for index, entry in enumerate(visible_scores):
+            y = 181 + index * 34
+            row = pygame.Rect(62, y - 15, 836, 30)
+            if index % 2 == 0:
+                pygame.draw.rect(self.screen, (225, 235, 247), row,
+                                 border_radius=7)
+            result = "GAGNÉ" if entry["result"] == "win" else "PERDU"
+            result_color = (20, 130, 75) if result == "GAGNÉ" else (190, 45, 50)
+            level = "Terminé" if result == "GAGNÉ" else f"Niveau {entry['level']}"
+            values = (
+                (f"{entry['score']:,}".replace(",", " "), 145, (25, 35, 50)),
+                (self.format_time(float(entry["time_seconds"])), 325, (25, 35, 50)),
+                (result, 485, result_color),
+                (level, 650, (25, 35, 50)),
+                (str(entry["played_at"])[:16], 810, (25, 35, 50)),
+            )
+            for value, x, color in values:
+                rendered = self.font.render(value, True, color)
+                self.screen.blit(rendered, rendered.get_rect(center=(x, y)))
+
+        if self.scoreboard_error:
+            warning = pygame.font.SysFont("arial", 16, bold=True).render(
+                "La sauvegarde est indisponible ; consulte le terminal pour le détail.",
+                True, (190, 45, 50),
+            )
+            self.screen.blit(warning, warning.get_rect(center=(WIDTH // 2, 435)))
+        footer = self.font.render("↑ ↓ : parcourir     ÉCHAP : retour au menu",
+                                  True, (75, 85, 100))
+        self.screen.blit(footer, footer.get_rect(center=(WIDTH // 2, 463)))
 
     def draw_outlined_title(
         self, font: pygame.font.Font, label: str, center: tuple[int, int],
@@ -546,6 +700,8 @@ class Game:
             self.draw_title()
         elif self.state == "help":
             self.draw_help()
+        elif self.state == "scores":
+            self.draw_scoreboard()
         else:
             self.draw_world()
             if self.state == "level_complete":
@@ -568,17 +724,30 @@ class Game:
                     pygame.quit()
                     return
                 if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
-                    if self.state == "help":
+                    if self.state in ("help", "scores"):
                         self.state = "title"
                     elif self.state in ("playing", "level_complete", "won", "gameover"):
                         self.return_to_menu()
                     else:
                         pygame.quit()
                         return
+                if event.type == pygame.KEYDOWN and self.state == "scores":
+                    if event.key == pygame.K_UP:
+                        self.scoreboard_offset = max(0, self.scoreboard_offset - 1)
+                    elif event.key == pygame.K_DOWN:
+                        max_offset = max(
+                            0, len(self.scoreboard) - SCOREBOARD_VISIBLE_ROWS
+                        )
+                        self.scoreboard_offset = min(
+                            max_offset, self.scoreboard_offset + 1
+                        )
                 if event.type == pygame.MOUSEBUTTONDOWN and self.state == "title":
-                    if pygame.Rect(280, 322, 190, 62).collidepoint(event.pos):
+                    if pygame.Rect(PLAY_BUTTON).collidepoint(event.pos):
                         self.reset_game()
-                    elif pygame.Rect(490, 322, 190, 62).collidepoint(event.pos):
+                    elif pygame.Rect(HELP_BUTTON).collidepoint(event.pos):
                         self.state = "help"
+                    elif pygame.Rect(SCORES_BUTTON).collidepoint(event.pos):
+                        self.scoreboard_offset = 0
+                        self.state = "scores"
             self.update(dt)
             self.draw()
