@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=SUPER JUMP
+Comment=Jeu de plateforme Echo Valley
+Exec=/home/michaudc/miniconda3/envs/mario/bin/python /home/michaudc/Documents/projects/mario/main.py
+Icon=/home/michaudc/Documents/projects/mario/assets/super_jump.png
+Path=/home/michaudc/Documents/projects/mario
+Terminal=false
+Categories=Game;ArcadeGame;
+StartupWMClass=super-jump

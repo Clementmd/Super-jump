@@ -1,0 +1,1 @@
+"""Echo Valley platform game."""
