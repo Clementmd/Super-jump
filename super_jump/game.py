@@ -530,9 +530,14 @@ class Game:
                                "?  TOUCHES")
         self.draw_title_button(SCORES_BUTTON, (96, 165, 250),
                                "★  SCORES")
-        hint = self.font.render("ENTREE : jouer     H : touches     S : scores",
-                                True, WHITE)
-        self.screen.blit(hint, hint.get_rect(center=(WIDTH // 2, 404)))
+        for button, label in (
+            (PLAY_BUTTON, "ENTRÉE : jouer"),
+            (HELP_BUTTON, "H : touches"),
+            (SCORES_BUTTON, "S : scores"),
+        ):
+            hint = self.font.render(label, True, WHITE)
+            center_x = button[0] + button[2] // 2
+            self.screen.blit(hint, hint.get_rect(center=(center_x, 404)))
 
         # Grass and dirt ground.
         pygame.draw.rect(self.screen, (20, 20, 25), (0, 466, WIDTH, 74))
