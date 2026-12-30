@@ -46,7 +46,7 @@ Le jeu contient cinq niveaux :
 Ennemis disponibles : marcheurs, sauteurs et créatures volantes.
 Le dernier niveau remplace les ennemis sauteurs par des mines posées sur certaines plateformes. Ses plateformes plus étroites surplombent une lave mortelle : tomber dedans déclenche immédiatement le game over.
 
-Chaque niveau contient des pièces, des ennemis et un drapeau d’arrivée.
+Les niveaux contiennent des pièces, des ennemis et un drapeau d’arrivée. Les bonus sont espacés des pièces, et le niveau final n’en contient pas.
 Bonus disponibles : cœur pour gagner une vie, éclair pour accélérer, étoile pour devenir invincible temporairement.
 
 Le chronomètre mesure le temps total de jeu. Terminer en moins de 25 secondes rapporte 1 000 points bonus, en moins de 50 secondes 500 points, et en moins de 1 min 30 s 250 points.

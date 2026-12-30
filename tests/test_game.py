@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 import pygame
 
 from super_jump.config import LAVA_TOP
-from super_jump.entities import JumperEnemy, Mine, Player, create_enemy
+from super_jump.entities import Bonus, Coin, JumperEnemy, Mine, Player, create_enemy
 from super_jump.game import Game, stomped_from_above, time_bonus_for
 from super_jump.levels import LEVELS
 
@@ -134,6 +134,20 @@ class FinalLevelTests(unittest.TestCase):
         level = LEVELS[3]
 
         self.assertFalse(any(kind == "speed" for kind, _x, _y in level.bonuses))
+
+    def test_coins_are_spaced_away_from_all_bonuses(self) -> None:
+        for level in LEVELS:
+            for kind, bonus_x, bonus_y in level.bonuses:
+                bonus_rect = Bonus(kind, bonus_x, bonus_y).rect.inflate(16, 16)
+                for coin_x, coin_y in level.coins:
+                    with self.subTest(level=level.name, bonus=(kind, bonus_x, bonus_y),
+                                      coin=(coin_x, coin_y)):
+                        self.assertFalse(
+                            Coin(coin_x, coin_y).rect.colliderect(bonus_rect)
+                        )
+
+    def test_final_level_has_no_bonuses(self) -> None:
+        self.assertEqual(LEVELS[-1].bonuses, ())
 
     def test_final_level_finish_is_reachable_from_last_platform(self) -> None:
         level = LEVELS[-1]
